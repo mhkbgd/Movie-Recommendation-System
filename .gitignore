@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Local secrets
+.streamlit/secrets.toml
+.env
+
+# OS
+.DS_Store
+Thumbs.db

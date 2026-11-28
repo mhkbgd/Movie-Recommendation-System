@@ -1,23 +1,50 @@
-import pickle
-import streamlit as st
-import requests
+import os
 
-movies = pickle.load(open('movie_list.pkl','rb'))
-similarity_angle = pickle.load(open('similarity_angle.pkl','rb'))
+import pandas as pd
+import requests
+import streamlit as st
+
+
+@st.cache_resource
+def load_data():
+    """Load the movie list and the similarity matrix once, not on every rerun."""
+    # pd.read_pickle (not pickle.load) so the pickles made with an older pandas still load
+    movies = pd.read_pickle('movie_list.pkl')
+    similarity_angle = pd.read_pickle('similarity_angle.pkl')
+    return movies, similarity_angle
+
+
+def get_tmdb_api_key():
+    """TMDB key from .streamlit/secrets.toml or the TMDB_API_KEY environment variable."""
+    try:
+        if "TMDB_API_KEY" in st.secrets:
+            return st.secrets["TMDB_API_KEY"]
+    except FileNotFoundError:
+        pass
+    return os.environ.get("TMDB_API_KEY")
+
+
+movies, similarity_angle = load_data()
 movie_list = movies['title'].values
+TMDB_API_KEY = get_tmdb_api_key()
 
 def link_movie(movie_id):
     """generate movie link based on id"""
     path_link = "https://www.themoviedb.org/movie/{}".format(movie_id)
     return path_link
 
+@st.cache_data(show_spinner=False)
 def fetch_poster_user_rating(movie_id):
-    """generate poster link based on id"""
-    response = requests.get('https://api.themoviedb.org/3/movie/{}?api_key=ca218247dd7a4747395e5393caf26643&language=en-US'.format(movie_id))
+    """generate poster link and user rating based on id"""
+    response = requests.get(
+        'https://api.themoviedb.org/3/movie/{}'.format(movie_id),
+        params={'api_key': TMDB_API_KEY, 'language': 'en-US'},
+        timeout=10,
+    )
     data = response.json()
-    rating = round(data['vote_average'],1)
-    path = data['poster_path']
-    full_path = "https://image.tmdb.org/t/p/w500/" + path
+    rating = round(data.get('vote_average', 0), 1)
+    path = data.get('poster_path')
+    full_path = "https://image.tmdb.org/t/p/w500/" + path if path else None
     return full_path, rating
 
 def recommend(selected_movie):
@@ -34,9 +61,10 @@ def recommend(selected_movie):
     for i in movie_recommend:
         movie_id = movies.iloc[i[0], 0]
         recommended_movies.append(movies.iloc[i[0], 1])  # i[0] gives us first elements of all tuples.
-        movie_posters.append(fetch_poster_user_rating(movie_id)[0])
+        poster, rating = fetch_poster_user_rating(movie_id)  # one API call per movie
+        movie_posters.append(poster)
         movie_link.append(link_movie(movie_id))
-        user_rating.append(fetch_poster_user_rating(movie_id)[1])
+        user_rating.append(rating)
     return recommended_movies,movie_posters,movie_link,user_rating
 
 
@@ -44,6 +72,11 @@ def recommend(selected_movie):
 st.set_page_config(layout="wide")
 
 st.title("Movie Recommendation System")
+
+if not TMDB_API_KEY:
+    st.error("Missing TMDB API key. Add TMDB_API_KEY to .streamlit/secrets.toml "
+             "(see .streamlit/secrets.toml.example) or set it as an environment variable.")
+    st.stop()
 
 selected_movie = st.selectbox("Type or select a movie from the dropdown",movie_list)
 
@@ -57,7 +90,8 @@ if st.button('Recommend'):
     for cols, title, posters, link, rate in zip(movie_cols, recommended_movies,movie_posters, movie_link, user_rating):
         with cols:
             st.write('User Rating: ',rate)
-            st.image(posters)
+            if posters:
+                st.image(posters)
             st.markdown(f"<a style='display: block; text-align: center;' href='{link}'>{title}</a>",unsafe_allow_html=True)
 
 
@@ -83,4 +117,4 @@ footer = """
         </div>
     </footer>
 """
-st.markdown(footer, unsafe_allow_html=True)
+st.markdown(footer, unsafe_allow_html=True)
